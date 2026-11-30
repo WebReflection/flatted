@@ -209,19 +209,32 @@ func Parse(text string, reviver func(key string, value any) any) (any, error) {
 }
 
 func revive(key string, value any, reviver func(k string, v any) any) any {
-	switch v := value.(type) {
-	case []any:
-		for i, el := range v {
-			v[i] = revive(strconv.Itoa(i), el, reviver)
-		}
-	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for k := range v {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			v[k] = revive(k, v[k], reviver)
+	return reviveValue(key, value, reviver, make(map[uintptr]bool))
+}
+
+// reviveValue walks each container once so cycles and shared references
+// terminate; repeated references still reach the reviver itself.
+func reviveValue(key string, value any, reviver func(k string, v any) any, seen map[uintptr]bool) any {
+	rv := reflect.ValueOf(value)
+	if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) {
+		ptr := rv.Pointer()
+		if !seen[ptr] {
+			seen[ptr] = true
+			switch v := value.(type) {
+			case []any:
+				for i, el := range v {
+					v[i] = reviveValue(strconv.Itoa(i), el, reviver, seen)
+				}
+			case map[string]any:
+				keys := make([]string, 0, len(v))
+				for k := range v {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				for _, k := range keys {
+					v[k] = reviveValue(k, v[k], reviver, seen)
+				}
+			}
 		}
 	}
 	return reviver(key, value)
