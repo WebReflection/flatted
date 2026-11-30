@@ -4,9 +4,12 @@ A super light and fast circular JSON parser.
 
 ## Usage
 
+The package is published as `webreflection-flatted`; its library target is
+still `flatted`, so Rust imports remain `use flatted::...`.
+
 ```toml
 [dependencies]
-flatted = { path = "../rust" } # or publish path / git dependency
+webreflection-flatted = { path = "../rust" } # or git dependency
 ```
 
 ```rust
@@ -78,6 +81,6 @@ cargo run --example bench --release --manifest-path rust/Cargo.toml
 
 ## Note on crates.io
 
-The name `flatted` is already taken on crates.io by an unofficial port. This
-directory is the official WebReflection port in this repository; publish naming
-can be decided separately (for example a scoped / renamed crate).
+The crate is published as `webreflection-flatted` because the name `flatted`
+is already taken by an unofficial port. The library target remains `flatted`,
+so source code and imports do not change.
