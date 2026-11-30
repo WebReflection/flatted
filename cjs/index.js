@@ -14,13 +14,18 @@ const object = 'object';
 
 const noop = (_, value) => value;
 
-const primitives = value => (
-  value instanceof Primitive ? Primitive(value) : value
-);
-
-const Primitives = (_, value) => (
-  typeof value === primitive ? new Primitive(value) : value
-);
+// Wrap string references iteratively: using JSON.parse with a reviver would
+// recurse once per nesting level and throw on deeply nested input.
+const box = value => {
+  if (typeof value === object && value) {
+    for (let ke = keys(value), {length} = ke, y = 0; y < length; y++) {
+      const k = ke[y];
+      if (typeof value[k] === primitive)
+        value[k] = new Primitive(value[k]);
+    }
+  }
+  return value;
+};
 
 const resolver = (input, lazy, parsed, $) => output => {
   for (let ke = keys(output), {length} = ke, y = 0; y < length; y++) {
@@ -28,7 +33,7 @@ const resolver = (input, lazy, parsed, $) => output => {
     const value = output[k];
     if (value instanceof Primitive) {
       const tmp = input[+value];
-      if (typeof tmp === object && !parsed.has(tmp)) {
+      if (typeof tmp === object && tmp && !parsed.has(tmp)) {
         parsed.add(tmp);
         output[k] = ignore;
         lazy.push({ o: output, k, r: tmp });
@@ -55,7 +60,7 @@ const set = (known, input, value) => {
  * @returns {any}
  */
 const parse = (text, reviver) => {
-  const input = $parse(text, Primitives).map(primitives);
+  const input = $parse(text).map(box);
   const $ = reviver || noop;
 
   let value = input[0];

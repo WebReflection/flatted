@@ -2,6 +2,7 @@ package flatted
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"sort"
 	"strconv"
@@ -192,11 +193,13 @@ func Parse(text string, reviver func(key string, value any) any) (any, error) {
 	if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) {
 		set := make(map[uintptr]bool)
 		set[rv.Pointer()] = true
-		res := loop(value, input, set)
-		if reviver != nil {
-			return revive("", res, reviver), nil
+		if err := loop(value, input, set); err != nil {
+			return nil, err
 		}
-		return res, nil
+		if reviver != nil {
+			return revive("", value, reviver), nil
+		}
+		return value, nil
 	}
 
 	if reviver != nil {
@@ -224,38 +227,54 @@ func revive(key string, value any, reviver func(k string, v any) any) any {
 	return reviver(key, value)
 }
 
-func loop(value any, input []any, set map[uintptr]bool) any {
+func loop(value any, input []any, set map[uintptr]bool) error {
 	if arr, ok := value.([]any); ok {
 		for i, v := range arr {
 			if fi, ok := v.(flattedIndex); ok {
-				idx, _ := strconv.Atoi(string(fi))
-				arr[i] = ref(input[idx], input, set)
+				resolved, err := resolve(fi, input, set)
+				if err != nil {
+					return err
+				}
+				arr[i] = resolved
 			}
 		}
-		return arr
+		return nil
 	}
 	if m, ok := value.(map[string]any); ok {
 		for k, v := range m {
 			if fi, ok := v.(flattedIndex); ok {
-				idx, _ := strconv.Atoi(string(fi))
-				m[k] = ref(input[idx], input, set)
+				resolved, err := resolve(fi, input, set)
+				if err != nil {
+					return err
+				}
+				m[k] = resolved
 			}
 		}
-		return m
+		return nil
 	}
-	return value
+	return nil
 }
 
-func ref(value any, input []any, set map[uintptr]bool) any {
+func resolve(fi flattedIndex, input []any, set map[uintptr]bool) (any, error) {
+	idx, err := strconv.Atoi(string(fi))
+	if err != nil || idx < 0 || idx >= len(input) {
+		return nil, fmt.Errorf("flatted: invalid index %q", string(fi))
+	}
+	return ref(input[idx], input, set)
+}
+
+func ref(value any, input []any, set map[uintptr]bool) (any, error) {
 	rv := reflect.ValueOf(value)
 	if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) {
 		ptr := rv.Pointer()
 		if !set[ptr] {
 			set[ptr] = true
-			return loop(value, input, set)
+			if err := loop(value, input, set); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return value
+	return value, nil
 }
 
 // ToJSON converts a generic value into a JSON serializable object without losing recursion.

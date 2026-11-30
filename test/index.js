@@ -100,6 +100,39 @@ console.assert(Flatted.parse(
   }
 ).sub.date instanceof Date, 'dates can be revived too');
 
+(function () {
+  console.assert(Flatted.parse('[{"a":"1"},null]').a === null, 'null references are safe');
+  console.assert(Flatted.parse('[{"a":"9999"}]').a === undefined, 'out-of-range references are safe');
+  ['{}', '123', 'true', '"hello"', 'null'].forEach(function (nonArray) {
+    var threw = false;
+    try {
+      Flatted.parse(nonArray);
+    } catch (e) {
+      threw = e instanceof TypeError;
+    }
+    console.assert(threw, 'non-array JSON throws TypeError: ' + nonArray);
+  });
+}());
+
+(function () {
+  var nested = {a: {b: {c: 'deep'}}, list: ['one', ['two']]};
+  var restored = Flatted.parse(Flatted.stringify(nested));
+  console.assert(
+    restored.a.b.c === 'deep' &&
+    restored.list[0] === 'one' &&
+    restored.list[1][0] === 'two',
+    'nested string references are restored'
+  );
+}());
+
+(function () {
+  var depth = 20000;
+  var deep = '[' + '['.repeat(depth) + '1' + ']'.repeat(depth) + ']';
+  var parsed = Flatted.parse(deep);
+  for (var i = 0; i < depth; i++) parsed = parsed[0];
+  console.assert(parsed === 1, 'deeply nested literals are safe');
+}());
+
 
 // borrowed from CircularJSON
 
