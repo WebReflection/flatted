@@ -26,11 +26,17 @@ self.Flatted = (function (exports) {
   var noop = function noop(_, value) {
     return value;
   };
-  var primitives = function primitives(value) {
-    return value instanceof Primitive ? Primitive(value) : value;
-  };
-  var Primitives = function Primitives(_, value) {
-    return _typeof(value) === primitive ? new Primitive(value) : value;
+
+  // Wrap string references iteratively: using JSON.parse with a reviver would
+  // recurse once per nesting level and throw on deeply nested input.
+  var box = function box(value) {
+    if (_typeof(value) === object && value) {
+      for (var ke = keys(value), length = ke.length, y = 0; y < length; y++) {
+        var k = ke[y];
+        if (_typeof(value[k]) === primitive) value[k] = new Primitive(value[k]);
+      }
+    }
+    return value;
   };
   var resolver = function resolver(input, lazy, parsed, $) {
     return function (output) {
@@ -39,7 +45,7 @@ self.Flatted = (function (exports) {
         var value = output[k];
         if (value instanceof Primitive) {
           var tmp = input[+value];
-          if (_typeof(tmp) === object && !parsed.has(tmp)) {
+          if (_typeof(tmp) === object && tmp && !parsed.has(tmp)) {
             parsed.add(tmp);
             output[k] = ignore;
             lazy.push({
@@ -66,7 +72,7 @@ self.Flatted = (function (exports) {
    * @returns {any}
    */
   var parse = function parse(text, reviver) {
-    var input = $parse(text, Primitives).map(primitives);
+    var input = $parse(text).map(box);
     var $ = reviver || noop;
     var value = input[0];
     if (_typeof(value) === object && value) {

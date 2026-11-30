@@ -63,6 +63,24 @@ func TestFlatted(t *testing.T) {
 	})
 }
 
+func TestParseInvalidIndex(t *testing.T) {
+	for _, text := range []string{
+		`[{"a":"9999"}]`,
+		`[["9999"]]`,
+		`[{"a":"-1"}]`,
+		`[["-1"]]`,
+		`[{"a":"1"},{"b":"9999"}]`,
+		`[["1"],["9999"]]`,
+		`[{"a":"not-a-number"}]`,
+	} {
+		t.Run(text, func(t *testing.T) {
+			if _, err := Parse(text, nil); err == nil {
+				t.Fatal("expected an error for an invalid reference")
+			}
+		})
+	}
+}
+
 func TestJSParity(t *testing.T) {
 	t.Run("MultipleNulls", func(t *testing.T) {
 		s, _ := Stringify([]any{nil, nil}, nil, nil)
