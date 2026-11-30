@@ -36,7 +36,9 @@
     "php/flatted.php",
     "python/flatted.py",
     "golang/pkg/flatted/flatted.go",
-    "rust/src/lib.rs",
+    "rust/Cargo.toml",
+    "rust/README.md",
+    "rust/src/",
     "types/"
   ],
   "keywords": [
