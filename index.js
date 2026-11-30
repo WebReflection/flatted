@@ -109,15 +109,25 @@ self.Flatted = (function (exports) {
    * @returns {string}
    */
   var stringify = function stringify(value, replacer, space) {
-    var $ = replacer && _typeof(replacer) === object ? function (k, v) {
-      return k === '' || -1 < replacer.indexOf(k) ? v : void 0;
+    // An array replacer only filters object keys, never array elements.
+    var properties = Array.isArray(replacer) ? [] : null;
+    if (properties) {
+      for (var _i = 0; _i < replacer.length; _i++) {
+        var key = replacer[_i];
+        if (_typeof(key) === primitive || typeof key === 'number') properties.push(Primitive(key));
+      }
+    }
+    // The root is always kept; nested empty-string keys are not special.
+    var root = {
+      '': value
+    };
+    var $ = properties ? function (k, v) {
+      return this === root || Array.isArray(this) || -1 < properties.indexOf(k) ? v : void 0;
     } : replacer || noop;
     var known = new Map();
     var input = [];
     var output = [];
-    var i = +set(known, input, $.call({
-      '': value
-    }, '', value));
+    var i = +set(known, input, $.call(root, '', value));
     var firstRun = !i;
     while (i < input.length) {
       firstRun = true;

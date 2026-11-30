@@ -454,6 +454,22 @@ if (typeof Symbol !== 'undefined') {
 }());
 
 (function () {
+  [
+    [['a', 'b', 'c'], ['0']],
+    [['a', 'b', 'c'], [1]],
+    [{a: [{x: 1, y: 2}], b: 2}, ['a', 'x']],
+    [{'': 1, a: 2}, ['a']],
+    [{'': 1}, ['']],
+    [{a: 1, 0: 2}, [0]],
+    [{a: 1, 0: 2}, ['0']]
+  ].forEach(function (args) {
+    var expected = JSON.stringify(args[0], args[1]);
+    var actual = JSON.stringify(Flatted.parse(Flatted.stringify(args[0], args[1])));
+    console.assert(actual === expected, 'array replacer matches JSON.stringify: ' + expected);
+  });
+}());
+
+(function () {
   var a = { b: { '': { c: { d: 1 } } } };
   a._circular = a.b[''];
   var json = Flatted.stringify(a);
