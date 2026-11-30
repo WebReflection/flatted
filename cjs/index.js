@@ -97,13 +97,26 @@ exports.parse = parse;
  * @returns {string}
  */
 const stringify = (value, replacer, space) => {
-  const $ = replacer && typeof replacer === object ?
-            (k, v) => (k === '' || -1 < replacer.indexOf(k) ? v : void 0) :
+  // An array replacer only filters object keys, never array elements.
+  const properties = Array.isArray(replacer) ? [] : null;
+  if (properties) {
+    for (let i = 0; i < replacer.length; i++) {
+      const key = replacer[i];
+      if (typeof key === primitive || typeof key === 'number')
+        properties.push(Primitive(key));
+    }
+  }
+  // The root is always kept; nested empty-string keys are not special.
+  const root = {'': value};
+  const $ = properties ?
+            function (k, v) {
+              return this === root || Array.isArray(this) || -1 < properties.indexOf(k) ? v : void 0;
+            } :
             (replacer || noop);
   const known = new Map;
   const input = [];
   const output = [];
-  let i = +set(known, input, $.call({'': value}, '', value));
+  let i = +set(known, input, $.call(root, '', value));
   let firstRun = !i;
   while (i < input.length) {
     firstRun = true;
