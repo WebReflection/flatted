@@ -12,7 +12,7 @@
 
 mod value;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
@@ -310,24 +310,42 @@ fn apply_reviver<F>(revive: &mut F, key: String, value: Value) -> Value
 where
     F: FnMut(String, Value) -> Value,
 {
-    match &value {
-        Value::Array(arr) => {
-            let len = arr.borrow().len();
-            for i in 0..len {
-                let child = arr.borrow()[i].clone();
-                let revived = apply_reviver(revive, i.to_string(), child);
-                arr.borrow_mut()[i] = revived;
+    apply_reviver_value(revive, key, value, &mut HashSet::new())
+}
+
+// Walk each container once so cycles and shared references terminate; repeated
+// references still reach the reviver itself.
+fn apply_reviver_value<F>(
+    revive: &mut F,
+    key: String,
+    value: Value,
+    seen: &mut HashSet<*const ()>,
+) -> Value
+where
+    F: FnMut(String, Value) -> Value,
+{
+    if let Some(ptr) = value.identity_ptr() {
+        if seen.insert(ptr) {
+            match &value {
+                Value::Array(arr) => {
+                    let len = arr.borrow().len();
+                    for i in 0..len {
+                        let child = arr.borrow()[i].clone();
+                        let revived = apply_reviver_value(revive, i.to_string(), child, seen);
+                        arr.borrow_mut()[i] = revived;
+                    }
+                }
+                Value::Object(obj) => {
+                    let keys: Vec<String> = obj.borrow().keys().cloned().collect();
+                    for k in keys {
+                        let child = obj.borrow().get(&k).cloned().unwrap();
+                        let revived = apply_reviver_value(revive, k.clone(), child, seen);
+                        obj.borrow_mut().insert(k, revived);
+                    }
+                }
+                _ => {}
             }
         }
-        Value::Object(obj) => {
-            let keys: Vec<String> = obj.borrow().keys().cloned().collect();
-            for k in keys {
-                let child = obj.borrow().get(&k).cloned().unwrap();
-                let revived = apply_reviver(revive, k.clone(), child);
-                obj.borrow_mut().insert(k, revived);
-            }
-        }
-        _ => {}
     }
     revive(key, value)
 }

@@ -446,6 +446,26 @@ fn reviver_transforms_root() {
 }
 
 #[test]
+fn reviver_handles_cycles() {
+    let back = parse(r#"[["0"]]"#, Some(|_k, v| v)).unwrap();
+    let first = back.as_array().unwrap().borrow()[0].clone();
+    assert!(back.ptr_eq(&first));
+
+    let back = parse(
+        r#"[{"name":"1","self":"0"},"test"]"#,
+        Some(|_k, v| match v {
+            Value::String(s) if s == "test" => Value::from("test!"),
+            other => other,
+        }),
+    )
+    .unwrap();
+    let obj = back.as_object().unwrap();
+    assert_eq!(obj.borrow().get("name"), Some(&Value::from("test!")));
+    let self_ref = obj.borrow().get("self").cloned().unwrap();
+    assert!(back.ptr_eq(&self_ref));
+}
+
+#[test]
 fn from_json_value_conversion() {
     let v = Value::from(json!({"a": [1, true, null]}));
     let text = stringify_simple(&v).unwrap();
