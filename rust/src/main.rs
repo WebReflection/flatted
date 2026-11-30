@@ -64,6 +64,10 @@ fn main() {
                 }
                 break;
             }
+            "-" => {
+                file = Some("-");
+                break;
+            }
             s if s.starts_with('-') => {
                 eprintln!("{exe}: unknown option {s}");
                 usage(&exe);

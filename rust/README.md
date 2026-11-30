@@ -16,7 +16,7 @@ webreflection-flatted = { path = "../rust" } # or git dependency
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use flatted::{parse_simple, stringify_simple, Object, Value};
+use flatted::{parse_simple, stringify_simple, Value};
 
 fn main() {
     // const a = [{}]; a[0].a = a; a.push(a);
@@ -33,7 +33,7 @@ fn main() {
     assert_eq!(s, r#"[["1","0"],{"a":"0"}]"#);
 
     let back = parse_simple(&s).unwrap();
-    let again = back.as_array().unwrap().borrow()[1].clone();
+    let again = back.as_array().unwrap().borrow()[0].clone();
     let self_ref = again.as_object().unwrap().borrow().get("a").cloned().unwrap();
     assert!(back.ptr_eq(&self_ref));
 }
