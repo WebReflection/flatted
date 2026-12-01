@@ -12,10 +12,12 @@
     "rollup:babel": "rollup --config rollup/babel.config.js && sed -i.bck 's/^var /self./' index.js && rm -rf index.js.bck",
     "min": "terser index.js -c -m -o min.js",
     "size": "cat index.js | wc -c;cat min.js | wc -c;gzip -c9 min.js | wc -c;cat min.js | brotli | wc -c; cat es.js | brotli | wc -c; cat esm.js | brotli | wc -c",
-    "test": "c8 node test/index.js",
+    "test": "c8 --100 node test/index.js",
     "test:php": "php php/test.php",
     "test:py": "python python/test.py",
     "test:rs": "cargo test --manifest-path rust/Cargo.toml",
+    "bench:install": "node test/install-bench-deps.mjs",
+    "bench": "node test/bench.js",
     "bench:js-rs": "node test/bench-js-vs-rs.mjs",
     "ts": "tsc -p .",
     "coverage": "mkdir -p ./coverage; c8 report --reporter=text-lcov > ./coverage/lcov.info"
@@ -55,25 +57,19 @@
   },
   "homepage": "https://github.com/WebReflection/flatted#readme",
   "devDependencies": {
-    "@babel/core": "^7.29.0",
-    "@babel/preset-env": "^7.29.2",
-    "@rollup/plugin-babel": "^7.0.0",
-    "@rollup/plugin-terser": "^1.0.0",
-    "@ungap/structured-clone": "^1.3.0",
+    "@babel/core": "^7.29.16",
+    "@babel/preset-env": "^7.29.14",
+    "@rollup/plugin-babel": "^7.2.0",
+    "@rollup/plugin-terser": "^1.0.2",
     "ascjs": "^6.0.3",
-    "c8": "^11.0.0",
-    "circular-json": "^0.5.9",
-    "circular-json-es6": "^2.0.2",
-    "flatted-view": "^0.1.6",
-    "jsan": "^3.1.14",
-    "rollup": "^4.60.1",
-    "terser": "^5.46.1",
+    "c8": "^12.0.0",
+    "rollup": "^4.69.2",
+    "terser": "^5.51.4",
     "typescript": "^5.9.3"
   },
   "overrides": {
-    "c8": {
-      "yargs": "^18.0.0"
-    }
+    "glob": "^15.0.0",
+    "minimatch": "^11.0.10"
   },
   "module": "./esm/index.js",
   "type": "module",
