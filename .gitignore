@@ -10,3 +10,7 @@ __pycache__
 
 # Bench fixtures
 test/.bench-circular.flatted.json
+
+# Benchmark dependencies are installed on demand via `npm run bench:install`
+test/node_modules/
+test/package-lock.json
