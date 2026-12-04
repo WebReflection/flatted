@@ -6,6 +6,12 @@ use std::rc::Rc;
 use indexmap::IndexMap;
 use serde_json::{Map as JsonMap, Number, Value as JsonValue};
 
+/// Deepest nesting emitted by [`Value::to_serde_json`].
+///
+/// Deeper values become `Null` so the resulting `serde_json::Value` is always
+/// shallow enough to drop and serialize without overflowing the stack.
+pub const MAX_JSON_DEPTH: usize = 512;
+
 /// Ordered object map (insertion order, matching JS).
 pub type Object = IndexMap<String, Value>;
 
@@ -38,6 +44,37 @@ impl fmt::Debug for Value {
             Value::String(s) => f.debug_tuple("String").field(s).finish(),
             Value::Array(a) => write!(f, "Array(len={})", a.borrow().len()),
             Value::Object(o) => write!(f, "Object(len={})", o.borrow().len()),
+        }
+    }
+}
+
+// Takes the children out of a container when this `Value` is the last owner.
+fn take_owned_children(value: &Value, stack: &mut Vec<Value>) {
+    match value {
+        Value::Array(arr) if Rc::strong_count(arr) == 1 => {
+            if let Ok(mut slot) = arr.try_borrow_mut() {
+                stack.extend(std::mem::take(&mut *slot));
+            }
+        }
+        Value::Object(obj) if Rc::strong_count(obj) == 1 => {
+            if let Ok(mut slot) = obj.try_borrow_mut() {
+                stack.extend(std::mem::take(&mut *slot).into_values());
+            }
+        }
+        _ => {}
+    }
+}
+
+impl Drop for Value {
+    fn drop(&mut self) {
+        // The derived destructor drops nested arrays/objects recursively, which
+        // aborts the process on deep reference chains. Walk uniquely owned
+        // children onto an explicit stack instead.
+        let mut stack = Vec::new();
+        take_owned_children(self, &mut stack);
+        while let Some(value) = stack.pop() {
+            take_owned_children(&value, &mut stack);
+            // `value` now owns no children, so its own Drop is a no-op.
         }
     }
 }
@@ -111,45 +148,72 @@ impl Value {
     /// Converts into a `serde_json::Value` tree.
     ///
     /// Shared references are cloned as distinct subtrees. Circular references
-    /// are replaced with `Null` after the first visit (lossy). Prefer
+    /// are replaced with `Null` after the first visit, and nesting deeper than
+    /// [`MAX_JSON_DEPTH`] is replaced with `Null` too (lossy). Prefer
     /// [`crate::to_json`] when recursion must be preserved.
     pub fn to_serde_json(&self) -> JsonValue {
-        let mut visiting = HashSet::new();
-        self.to_serde_json_inner(&mut visiting)
-    }
+        enum Step {
+            Enter(Value, usize),
+            LeaveArray(Array),
+            LeaveObject(ObjectRef),
+        }
 
-    fn to_serde_json_inner(&self, visiting: &mut HashSet<*const ()>) -> JsonValue {
-        match self {
-            Value::Null => JsonValue::Null,
-            Value::Bool(b) => JsonValue::Bool(*b),
-            Value::Number(n) => JsonValue::Number(n.clone()),
-            Value::String(s) => JsonValue::String(s.clone()),
-            Value::Array(a) => {
-                let ptr = Rc::as_ptr(a) as *const ();
-                if !visiting.insert(ptr) {
-                    return JsonValue::Null;
+        let mut visiting = HashSet::new();
+        let mut stack = vec![Step::Enter(self.clone(), 0)];
+        let mut output = Vec::new();
+
+        while let Some(step) = stack.pop() {
+            match step {
+                Step::Enter(value, depth) => match &value {
+                    Value::Null => output.push(JsonValue::Null),
+                    Value::Bool(b) => output.push(JsonValue::Bool(*b)),
+                    Value::Number(n) => output.push(JsonValue::Number(n.clone())),
+                    Value::String(s) => output.push(JsonValue::String(s.clone())),
+                    Value::Array(a) => {
+                        let ptr = Rc::as_ptr(a) as *const ();
+                        if depth >= MAX_JSON_DEPTH || !visiting.insert(ptr) {
+                            output.push(JsonValue::Null);
+                        } else {
+                            stack.push(Step::LeaveArray(a.clone()));
+                            let slot = a.borrow();
+                            for i in (0..slot.len()).rev() {
+                                stack.push(Step::Enter(slot[i].clone(), depth + 1));
+                            }
+                        }
+                    }
+                    Value::Object(o) => {
+                        let ptr = Rc::as_ptr(o) as *const ();
+                        if depth >= MAX_JSON_DEPTH || !visiting.insert(ptr) {
+                            output.push(JsonValue::Null);
+                        } else {
+                            stack.push(Step::LeaveObject(o.clone()));
+                            let slot = o.borrow();
+                            for key in slot.keys().rev() {
+                                stack.push(Step::Enter(slot[key].clone(), depth + 1));
+                            }
+                        }
+                    }
+                },
+                Step::LeaveArray(a) => {
+                    visiting.remove(&(Rc::as_ptr(&a) as *const ()));
+                    let count = a.borrow().len();
+                    let items = output.split_off(output.len() - count);
+                    output.push(JsonValue::Array(items));
                 }
-                let items: Vec<JsonValue> = a
-                    .borrow()
-                    .iter()
-                    .map(|v| v.to_serde_json_inner(visiting))
-                    .collect();
-                visiting.remove(&ptr);
-                JsonValue::Array(items)
-            }
-            Value::Object(o) => {
-                let ptr = Rc::as_ptr(o) as *const ();
-                if !visiting.insert(ptr) {
-                    return JsonValue::Null;
+                Step::LeaveObject(o) => {
+                    visiting.remove(&(Rc::as_ptr(&o) as *const ()));
+                    let keys: Vec<String> = o.borrow().keys().cloned().collect();
+                    let values = output.split_off(output.len() - keys.len());
+                    let mut map = JsonMap::new();
+                    for (key, value) in keys.into_iter().zip(values) {
+                        map.insert(key, value);
+                    }
+                    output.push(JsonValue::Object(map));
                 }
-                let mut map = JsonMap::new();
-                for (k, v) in o.borrow().iter() {
-                    map.insert(k.clone(), v.to_serde_json_inner(visiting));
-                }
-                visiting.remove(&ptr);
-                JsonValue::Object(map)
             }
         }
+
+        output.pop().unwrap_or(JsonValue::Null)
     }
 }
 
