@@ -3,8 +3,23 @@ use std::rc::Rc;
 
 use flatted::{
     from_json, parse, parse_simple, stringify, stringify_simple, to_json, Object, Value,
+    MAX_JSON_DEPTH,
 };
-use serde_json::json;
+use serde_json::{json, Value as JsonValue};
+
+fn deep_chain_text(depth: usize) -> String {
+    let mut entries: Vec<String> = (0..depth).map(|i| format!(r#"["{}"]"#, i + 1)).collect();
+    entries.push(r#""leaf""#.to_owned());
+    format!("[{}]", entries.join(","))
+}
+
+fn deep_object_chain_text(depth: usize) -> String {
+    let mut entries: Vec<String> = (0..depth)
+        .map(|i| format!(r#"{{"next":"{}"}}"#, i + 1))
+        .collect();
+    entries.push(r#""leaf""#.to_owned());
+    format!("[{}]", entries.join(","))
+}
 
 fn obj(entries: &[(&str, Value)]) -> Value {
     let mut map = Object::new();
@@ -386,6 +401,38 @@ fn deep_chain() {
 }
 
 #[test]
+fn deep_chain_drop_is_iterative() {
+    // Regression: the derived recursive destructor overflowed the stack.
+    let parsed = parse_simple(&deep_chain_text(50_000)).unwrap();
+    drop(parsed);
+
+    let parsed = parse_simple(&deep_object_chain_text(50_000)).unwrap();
+    drop(parsed);
+}
+
+#[test]
+fn deep_chain_reviver_is_iterative() {
+    // Regression: apply_reviver_value() overflowed the stack on deep chains.
+    let parsed = parse(&deep_chain_text(50_000), Some(|_, value| value)).unwrap();
+    drop(parsed);
+}
+
+#[test]
+fn deep_chain_to_serde_json_is_bounded() {
+    // Regression: to_serde_json() recursed until the stack overflowed. The
+    // returned tree is truncated at MAX_JSON_DEPTH so it stays safe to drop.
+    let parsed = parse_simple(&deep_chain_text(10_000)).unwrap();
+    let mut json = parsed.to_serde_json();
+    let mut levels = 0;
+    while let JsonValue::Array(items) = json {
+        levels += 1;
+        json = items.into_iter().next().unwrap();
+    }
+    assert_eq!(levels, MAX_JSON_DEPTH);
+    assert!(json.is_null());
+}
+
+#[test]
 fn specs_examples() {
     assert_eq!(stringify_simple(&Value::from("a")).unwrap(), r#"["a"]"#);
     assert_eq!(
@@ -437,7 +484,7 @@ fn reviver_transforms_root() {
     let back = parse(
         &text,
         Some(|_k, v| match v {
-            Value::Number(n) if n.as_i64() == Some(1) => Value::from(42_i64),
+            Value::Number(ref n) if n.as_i64() == Some(1) => Value::from(42_i64),
             other => other,
         }),
     )
@@ -454,7 +501,7 @@ fn reviver_handles_cycles() {
     let back = parse(
         r#"[{"name":"1","self":"0"},"test"]"#,
         Some(|_k, v| match v {
-            Value::String(s) if s == "test" => Value::from("test!"),
+            Value::String(ref s) if s == "test" => Value::from("test!"),
             other => other,
         }),
     )

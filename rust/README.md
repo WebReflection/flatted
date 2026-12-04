@@ -52,6 +52,10 @@ their identity after parsing (Rust has no built-in reference-typed JSON value).
 | `from_json(value)` | Restore recursion from that array |
 | `stringify_simple` / `parse_simple` | Same without replacer/reviver/space |
 
+Parsing, reviving, and dropping deep reference graphs use explicit stacks, so
+long chains cannot overflow the thread stack. `Value::to_serde_json` is lossy:
+cycles, and nesting deeper than `MAX_JSON_DEPTH` (512), become `null`.
+
 ## CLI
 
 ```bash

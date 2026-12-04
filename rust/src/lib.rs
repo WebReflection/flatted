@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
-pub use value::{Array, Object, ObjectRef, Value};
+pub use value::{Array, Object, ObjectRef, Value, MAX_JSON_DEPTH};
 
 /// Error returned by flatted operations.
 #[derive(Debug)]
@@ -306,48 +306,102 @@ fn resolve_ref(item: &JsonValue, input: &[Value]) -> Result<Value, Error> {
     }
 }
 
+enum ReviverParent {
+    Array(Array, usize),
+    Object(ObjectRef, String),
+}
+
+enum ReviverStep {
+    Enter {
+        key: String,
+        value: Value,
+        parent: Option<ReviverParent>,
+    },
+    Leave {
+        key: String,
+        value: Value,
+        parent: Option<ReviverParent>,
+    },
+}
+
 fn apply_reviver<F>(revive: &mut F, key: String, value: Value) -> Value
 where
     F: FnMut(String, Value) -> Value,
 {
-    apply_reviver_value(revive, key, value, &mut HashSet::new())
-}
+    // Walk each container once so cycles and shared references terminate;
+    // repeated references still reach the reviver itself. An explicit stack
+    // keeps deep graphs from overflowing the call stack.
+    let mut seen = HashSet::new();
+    let mut stack = vec![ReviverStep::Enter {
+        key,
+        value,
+        parent: None,
+    }];
+    let mut result = None;
 
-// Walk each container once so cycles and shared references terminate; repeated
-// references still reach the reviver itself.
-fn apply_reviver_value<F>(
-    revive: &mut F,
-    key: String,
-    value: Value,
-    seen: &mut HashSet<*const ()>,
-) -> Value
-where
-    F: FnMut(String, Value) -> Value,
-{
-    if let Some(ptr) = value.identity_ptr() {
-        if seen.insert(ptr) {
-            match &value {
-                Value::Array(arr) => {
-                    let len = arr.borrow().len();
-                    for i in 0..len {
-                        let child = arr.borrow()[i].clone();
-                        let revived = apply_reviver_value(revive, i.to_string(), child, seen);
-                        arr.borrow_mut()[i] = revived;
+    while let Some(step) = stack.pop() {
+        match step {
+            ReviverStep::Enter { key, value, parent } => {
+                if let Some(ptr) = value.identity_ptr() {
+                    if seen.insert(ptr) {
+                        stack.push(ReviverStep::Leave {
+                            key,
+                            value: value.clone(),
+                            parent,
+                        });
+                        match &value {
+                            Value::Array(arr) => {
+                                let len = arr.borrow().len();
+                                for i in (0..len).rev() {
+                                    let child = arr.borrow()[i].clone();
+                                    stack.push(ReviverStep::Enter {
+                                        key: i.to_string(),
+                                        value: child,
+                                        parent: Some(ReviverParent::Array(arr.clone(), i)),
+                                    });
+                                }
+                            }
+                            Value::Object(obj) => {
+                                let keys: Vec<String> = obj.borrow().keys().cloned().collect();
+                                for k in keys.into_iter().rev() {
+                                    let child = obj.borrow().get(&k).cloned().unwrap();
+                                    stack.push(ReviverStep::Enter {
+                                        key: k.clone(),
+                                        value: child,
+                                        parent: Some(ReviverParent::Object(obj.clone(), k)),
+                                    });
+                                }
+                            }
+                            _ => {}
+                        }
+                        continue;
                     }
                 }
-                Value::Object(obj) => {
-                    let keys: Vec<String> = obj.borrow().keys().cloned().collect();
-                    for k in keys {
-                        let child = obj.borrow().get(&k).cloned().unwrap();
-                        let revived = apply_reviver_value(revive, k.clone(), child, seen);
-                        obj.borrow_mut().insert(k, revived);
-                    }
-                }
-                _ => {}
+                let revived = revive(key, value);
+                assign_revived(parent, revived, &mut result);
+            }
+            ReviverStep::Leave { key, value, parent } => {
+                let revived = revive(key, value);
+                assign_revived(parent, revived, &mut result);
             }
         }
     }
-    revive(key, value)
+
+    result.unwrap_or(Value::Null)
+}
+
+fn assign_revived(parent: Option<ReviverParent>, value: Value, result: &mut Option<Value>) {
+    match parent {
+        None => *result = Some(value),
+        Some(ReviverParent::Array(arr, index)) => {
+            if let Some(slot) = arr.borrow_mut().get_mut(index) {
+                *slot = value;
+            }
+        }
+        Some(ReviverParent::Object(obj, key)) => {
+            obj.borrow_mut().insert(key, value);
+        }
+    }
 }
 
 /// Converts a value into a JSON-serializable flatted array without losing recursion.
