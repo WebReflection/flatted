@@ -150,26 +150,6 @@ func Parse(text string, reviver func(key string, value any) any) (any, error) {
 		return nil, err
 	}
 
-	var wrap func(any) any
-	wrap = func(v any) any {
-		if s, ok := v.(string); ok {
-			return flattedIndex(s)
-		}
-		if arr, ok := v.([]any); ok {
-			for i, item := range arr {
-				arr[i] = wrap(item)
-			}
-			return arr
-		}
-		if m, ok := v.(map[string]any); ok {
-			for k, item := range m {
-				m[k] = wrap(item)
-			}
-			return m
-		}
-		return v
-	}
-
 	wrapped := make([]any, len(jsonInput))
 	for i, v := range jsonInput {
 		wrapped[i] = wrap(v)
@@ -189,11 +169,10 @@ func Parse(text string, reviver func(key string, value any) any) (any, error) {
 	}
 
 	value := input[0]
-	rv := reflect.ValueOf(value)
-	if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) {
+	if ptr, ok := containerPointer(value); ok {
 		set := make(map[uintptr]bool)
-		set[rv.Pointer()] = true
-		if err := loop(value, input, set); err != nil {
+		set[ptr] = true
+		if err := link(value, input, set); err != nil {
 			return nil, err
 		}
 		if reviver != nil {
@@ -209,85 +188,184 @@ func Parse(text string, reviver func(key string, value any) any) (any, error) {
 }
 
 func revive(key string, value any, reviver func(k string, v any) any) any {
-	return reviveValue(key, value, reviver, make(map[uintptr]bool))
-}
+	// Walk each container once so cycles and shared references terminate, while
+	// repeated references still reach the reviver itself. An explicit stack
+	// keeps long acyclic chains from growing the goroutine stack.
+	seen := make(map[uintptr]bool)
+	stack := []reviveStep{{key: key, value: value}}
+	var result any
 
-// reviveValue walks each container once so cycles and shared references
-// terminate; repeated references still reach the reviver itself.
-func reviveValue(key string, value any, reviver func(k string, v any) any, seen map[uintptr]bool) any {
-	rv := reflect.ValueOf(value)
-	if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) {
-		ptr := rv.Pointer()
-		if !seen[ptr] {
+	for len(stack) > 0 {
+		step := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+
+		if step.leave {
+			revived := reviver(step.key, step.value)
+			assignRevived(step, revived, &result)
+			continue
+		}
+
+		if ptr, ok := containerPointer(step.value); ok && !seen[ptr] {
 			seen[ptr] = true
-			switch v := value.(type) {
+			stack = append(stack, reviveStep{
+				key: step.key, value: step.value, parent: step.parent,
+				index: step.index, mapKey: step.mapKey, leave: true,
+			})
+			switch container := step.value.(type) {
 			case []any:
-				for i, el := range v {
-					v[i] = reviveValue(strconv.Itoa(i), el, reviver, seen)
+				for i := len(container) - 1; i >= 0; i-- {
+					stack = append(stack, reviveStep{
+						key: strconv.Itoa(i), value: container[i],
+						parent: container, index: i,
+					})
 				}
 			case map[string]any:
-				keys := make([]string, 0, len(v))
-				for k := range v {
+				keys := make([]string, 0, len(container))
+				for k := range container {
 					keys = append(keys, k)
 				}
 				sort.Strings(keys)
-				for _, k := range keys {
-					v[k] = reviveValue(k, v[k], reviver, seen)
+				for i := len(keys) - 1; i >= 0; i-- {
+					k := keys[i]
+					stack = append(stack, reviveStep{
+						key: k, value: container[k], parent: container, mapKey: k,
+					})
 				}
 			}
+			continue
 		}
+
+		revived := reviver(step.key, step.value)
+		assignRevived(step, revived, &result)
 	}
-	return reviver(key, value)
+
+	return result
 }
 
-func loop(value any, input []any, set map[uintptr]bool) error {
-	if arr, ok := value.([]any); ok {
-		for i, v := range arr {
-			if fi, ok := v.(flattedIndex); ok {
-				resolved, err := resolve(fi, input, set)
-				if err != nil {
-					return err
-				}
-				arr[i] = resolved
-			}
-		}
-		return nil
+type reviveStep struct {
+	key    string
+	value  any
+	parent any
+	index  int
+	mapKey string
+	leave  bool
+}
+
+func assignRevived(step reviveStep, value any, result *any) {
+	switch parent := step.parent.(type) {
+	case nil:
+		*result = value
+	case []any:
+		parent[step.index] = value
+	case map[string]any:
+		parent[step.mapKey] = value
 	}
-	if m, ok := value.(map[string]any); ok {
-		for k, v := range m {
-			if fi, ok := v.(flattedIndex); ok {
-				resolved, err := resolve(fi, input, set)
+}
+
+func wrap(value any) any {
+	switch v := value.(type) {
+	case string:
+		return flattedIndex(v)
+	case []any:
+		wrapContainer(v)
+	case map[string]any:
+		wrapContainer(v)
+	}
+	return value
+}
+
+func wrapContainer(value any) {
+	stack := []any{value}
+	for len(stack) > 0 {
+		current := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		switch container := current.(type) {
+		case []any:
+			for i, item := range container {
+				switch child := item.(type) {
+				case string:
+					container[i] = flattedIndex(child)
+				case []any:
+					stack = append(stack, child)
+				case map[string]any:
+					stack = append(stack, child)
+				}
+			}
+		case map[string]any:
+			for k, item := range container {
+				switch child := item.(type) {
+				case string:
+					container[k] = flattedIndex(child)
+				case []any:
+					stack = append(stack, child)
+				case map[string]any:
+					stack = append(stack, child)
+				}
+			}
+		}
+	}
+}
+
+func containerPointer(value any) (uintptr, bool) {
+	rv := reflect.ValueOf(value)
+	if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) {
+		return rv.Pointer(), true
+	}
+	return 0, false
+}
+
+func link(value any, input []any, set map[uintptr]bool) error {
+	// Resolve references with an explicit stack. Recursing per reference hop
+	// would let a shallow flatted array abort the process via stack exhaustion
+	// (GHSA-w3xw-5r53-33f3), even though JSON container nesting stays shallow.
+	stack := []any{value}
+	for len(stack) > 0 {
+		current := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		switch container := current.(type) {
+		case []any:
+			for i, item := range container {
+				fi, ok := item.(flattedIndex)
+				if !ok {
+					continue
+				}
+				resolved, err := resolve(fi, input)
 				if err != nil {
 					return err
 				}
-				m[k] = resolved
+				container[i] = resolved
+				if ptr, ok := containerPointer(resolved); ok && !set[ptr] {
+					set[ptr] = true
+					stack = append(stack, resolved)
+				}
+			}
+		case map[string]any:
+			for k, item := range container {
+				fi, ok := item.(flattedIndex)
+				if !ok {
+					continue
+				}
+				resolved, err := resolve(fi, input)
+				if err != nil {
+					return err
+				}
+				container[k] = resolved
+				if ptr, ok := containerPointer(resolved); ok && !set[ptr] {
+					set[ptr] = true
+					stack = append(stack, resolved)
+				}
 			}
 		}
-		return nil
 	}
 	return nil
 }
 
-func resolve(fi flattedIndex, input []any, set map[uintptr]bool) (any, error) {
+func resolve(fi flattedIndex, input []any) (any, error) {
 	idx, err := strconv.Atoi(string(fi))
 	if err != nil || idx < 0 || idx >= len(input) {
 		return nil, fmt.Errorf("flatted: invalid index %q", string(fi))
 	}
-	return ref(input[idx], input, set)
-}
-
-func ref(value any, input []any, set map[uintptr]bool) (any, error) {
-	rv := reflect.ValueOf(value)
-	if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) {
-		ptr := rv.Pointer()
-		if !set[ptr] {
-			set[ptr] = true
-			if err := loop(value, input, set); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return value, nil
+	return input[idx], nil
 }
 
 // ToJSON converts a generic value into a JSON serializable object without losing recursion.
