@@ -13,7 +13,7 @@
     "min": "terser index.js -c -m -o min.js",
     "size": "cat index.js | wc -c;cat min.js | wc -c;gzip -c9 min.js | wc -c;cat min.js | brotli | wc -c; cat es.js | brotli | wc -c; cat esm.js | brotli | wc -c",
     "test": "c8 --100 node test/index.js",
-    "test:php": "php php/test.php && php test/regression/php.php",
+    "test:php": "php -d xdebug.max_nesting_level=100000 php/test.php && php -d xdebug.max_nesting_level=100000 test/regression/php.php",
     "test:py": "python3 python/test.py && python3 test/regression/python.py",
     "test:go": "cd golang && go test ./...",
     "test:rs": "cargo test --manifest-path rust/Cargo.toml",

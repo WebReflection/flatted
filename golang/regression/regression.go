@@ -28,13 +28,13 @@ type Result struct {
 // Run parses the fixture, verifies its graph against the schema, verifies the
 // exact round-trip, then measures parse/stringify on the same payload.
 func Run(fixturePath, schemaPath string, iterations int) (Result, error) {
-	fixtureBytes, err := os.ReadFile(fixturePath)
+	fixtureBytes, err := os.ReadFile(fixturePath) // #nosec G304 -- fixture path is supplied by the regression runner
 	if err != nil {
 		return Result{}, err
 	}
 	fixture := strings.TrimRight(string(fixtureBytes), "\r\n")
 
-	schemaBytes, err := os.ReadFile(schemaPath)
+	schemaBytes, err := os.ReadFile(schemaPath) // #nosec G304 -- schema path is supplied by the regression runner
 	if err != nil {
 		return Result{}, err
 	}

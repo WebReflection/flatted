@@ -46,7 +46,7 @@ const runners = [
   {
     language: 'PHP',
     command: which(['php']),
-    args: [join(HERE, 'regression/php.php')],
+    args: ['-d', 'xdebug.max_nesting_level=100000', join(HERE, 'regression/php.php')],
     cwd: ROOT,
     missing: 'php'
   },
