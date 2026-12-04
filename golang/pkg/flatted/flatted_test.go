@@ -5,6 +5,8 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -367,5 +369,64 @@ func TestConventionalComparison(t *testing.T) {
 		if string(std) == flat {
 			t.Error("Flatted output should be distinct from standard JSON (it flattens into an array)")
 		}
+	})
+}
+
+// longChainText builds a shallowly nested flatted array where each entry
+// references the next one: [["1"],["2"],...,[null]]. Resolving it recursively
+// uses stack proportional to the chain length, which must not happen anymore.
+func longChainText(depth int) string {
+	var b strings.Builder
+	b.WriteByte('[')
+	for i := 0; i < depth; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`["`)
+		b.WriteString(strconv.Itoa(i + 1))
+		b.WriteString(`"]`)
+	}
+	if depth > 0 {
+		b.WriteByte(',')
+	}
+	b.WriteString("[null]]")
+	return b.String()
+}
+
+func assertLongChain(t *testing.T, parsed any, depth int) {
+	for i := 0; i < depth; i++ {
+		arr, ok := parsed.([]any)
+		if !ok || len(arr) != 1 {
+			t.Fatalf("expected single-item array at hop %d, got %T", i, parsed)
+		}
+		parsed = arr[0]
+	}
+	arr, ok := parsed.([]any)
+	if !ok || len(arr) != 1 || arr[0] != nil {
+		t.Fatalf("expected terminal [null], got %T", parsed)
+	}
+}
+
+func TestLongAcyclicReferenceChain(t *testing.T) {
+	// This is larger than the ~1.8M-hop chain from GHSA-w3xw-5r53-33f3.
+	const depth = 1_800_000
+	text := longChainText(depth)
+
+	t.Run("Parse", func(t *testing.T) {
+		parsed, err := Parse(text, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertLongChain(t, parsed, depth)
+	})
+
+	t.Run("Reviver", func(t *testing.T) {
+		parsed, err := Parse(text, func(_ string, value any) any {
+			return value
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertLongChain(t, parsed, depth)
 	})
 }
