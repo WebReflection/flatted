@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.6.1
+
+### Go security fix
+
+- Fixed process-aborting stack exhaustion in the Go parser when resolving long acyclic reference chains ([GHSA-w3xw-5r53-33f3](https://github.com/WebReflection/flatted/security/advisories/GHSA-w3xw-5r53-33f3), [#121](https://github.com/WebReflection/flatted/pull/121)).
+- `Parse()` now resolves references, applies the reviver, and wraps raw literal input with explicit stacks instead of recursion. A shallow flatted payload forming a long depth-2 chain can no longer exhaust the goroutine stack.
+- Added a regression covering a 1.8M-hop acyclic chain with and without a reviver.
+
+This is a Go-only patch release: the JavaScript runtime and published JavaScript entry points are unchanged.
+
 ## 3.6.0
 
 ### Rust security fix
