@@ -25,7 +25,15 @@ jobs:
         node-version: ${{ matrix.node-version }}
         check-latest: true
         cache: 'npm'
+    - name: Set up Go
+      uses: actions/setup-go@v6
+      with:
+        go-version: '1.26.5'
+        check-latest: true
+        cache-dependency-path: golang/go.sum
     - run: npm ci
+    - run: npm run test:py
+    - run: npm run test:php
     - run: npm run build --if-present
     - run: npm test
     - run: npm run coverage --if-present
