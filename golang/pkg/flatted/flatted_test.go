@@ -63,6 +63,24 @@ func TestFlatted(t *testing.T) {
 	})
 }
 
+func TestParseInvalidIndex(t *testing.T) {
+	for _, text := range []string{
+		`[{"a":"9999"}]`,
+		`[["9999"]]`,
+		`[{"a":"-1"}]`,
+		`[["-1"]]`,
+		`[{"a":"1"},{"b":"9999"}]`,
+		`[["1"],["9999"]]`,
+		`[{"a":"not-a-number"}]`,
+	} {
+		t.Run(text, func(t *testing.T) {
+			if _, err := Parse(text, nil); err == nil {
+				t.Fatal("expected an error for an invalid reference")
+			}
+		})
+	}
+}
+
 func TestJSParity(t *testing.T) {
 	t.Run("MultipleNulls", func(t *testing.T) {
 		s, _ := Stringify([]any{nil, nil}, nil, nil)
@@ -153,6 +171,54 @@ func TestJSParity(t *testing.T) {
 		expected := "[\n  {\n    \"a\": 1\n  }\n]"
 		if s != expected {
 			t.Errorf("Indentation mismatch.\nExpected:\n%s\nGot:\n%s", expected, s)
+		}
+	})
+}
+
+func TestReviverCycles(t *testing.T) {
+	reviver := func(_ string, value any) any {
+		return value
+	}
+
+	t.Run("Array", func(t *testing.T) {
+		a := &[]any{}
+		*a = append(*a, a)
+		s, err := Stringify(a, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := Parse(s, reviver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pa := p.([]any)
+		if reflect.ValueOf(pa).Pointer() != reflect.ValueOf(pa[0]).Pointer() {
+			t.Error("Recursive array reference lost with reviver")
+		}
+	})
+
+	t.Run("Object", func(t *testing.T) {
+		o := map[string]any{"name": "test"}
+		o["o"] = o
+		s, err := Stringify(o, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := Parse(s, func(_ string, value any) any {
+			if s, ok := value.(string); ok {
+				return s + "!"
+			}
+			return value
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		po := p.(map[string]any)
+		if reflect.ValueOf(po).Pointer() != reflect.ValueOf(po["o"]).Pointer() {
+			t.Error("Recursive object reference lost with reviver")
+		}
+		if po["name"] != "test!" {
+			t.Errorf("Expected revived string, got %v", po["name"])
 		}
 	})
 }

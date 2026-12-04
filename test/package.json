@@ -1,1 +1,13 @@
-{"type":"commonjs"}
+{
+  "name": "flatted-benchmarks",
+  "private": true,
+  "type": "commonjs",
+  "description": "Benchmark-only dependencies, installed on demand by `npm run bench:install`.",
+  "benchDependencies": {
+    "@ungap/structured-clone": "^1.4.0",
+    "circular-json": "^0.5.9",
+    "circular-json-es6": "^2.0.2",
+    "flatted-view": "^0.2.2",
+    "jsan": "^3.1.14"
+  }
+}

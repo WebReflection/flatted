@@ -26,11 +26,17 @@ self.Flatted = (function (exports) {
   var noop = function noop(_, value) {
     return value;
   };
-  var primitives = function primitives(value) {
-    return value instanceof Primitive ? Primitive(value) : value;
-  };
-  var Primitives = function Primitives(_, value) {
-    return _typeof(value) === primitive ? new Primitive(value) : value;
+
+  // Wrap string references iteratively: using JSON.parse with a reviver would
+  // recurse once per nesting level and throw on deeply nested input.
+  var box = function box(value) {
+    if (_typeof(value) === object && value) {
+      for (var ke = keys(value), length = ke.length, y = 0; y < length; y++) {
+        var k = ke[y];
+        if (_typeof(value[k]) === primitive) value[k] = new Primitive(value[k]);
+      }
+    }
+    return value;
   };
   var resolver = function resolver(input, lazy, parsed, $) {
     return function (output) {
@@ -39,7 +45,7 @@ self.Flatted = (function (exports) {
         var value = output[k];
         if (value instanceof Primitive) {
           var tmp = input[+value];
-          if (_typeof(tmp) === object && !parsed.has(tmp)) {
+          if (_typeof(tmp) === object && tmp && !parsed.has(tmp)) {
             parsed.add(tmp);
             output[k] = ignore;
             lazy.push({
@@ -66,21 +72,28 @@ self.Flatted = (function (exports) {
    * @returns {any}
    */
   var parse = function parse(text, reviver) {
-    var input = $parse(text, Primitives).map(primitives);
+    var input = $parse(text).map(box);
     var $ = reviver || noop;
     var value = input[0];
     if (_typeof(value) === object && value) {
       var lazy = [];
       var revive = resolver(input, lazy, new Set(), $);
       value = revive(value);
+
+      // Revive all containers first so that each reviver receives nested
+      // values that are already revived.
       var i = 0;
-      while (i < lazy.length) {
-        // it could be a lazy.shift() but that's costly
-        var _lazy$i = lazy[i++],
+      while (i < lazy.length) revive(lazy[i++].r);
+
+      // A container is always queued before the containers it owns, so a
+      // reverse walk fills nested references in before their parent is
+      // passed to the reviver, without recursion.
+      while (i--) {
+        var _lazy$i = lazy[i],
           o = _lazy$i.o,
           k = _lazy$i.k,
           r = _lazy$i.r;
-        o[k] = $.call(o, k, revive(r));
+        o[k] = $.call(o, k, r);
       }
     }
     return $.call({
@@ -96,15 +109,25 @@ self.Flatted = (function (exports) {
    * @returns {string}
    */
   var stringify = function stringify(value, replacer, space) {
-    var $ = replacer && _typeof(replacer) === object ? function (k, v) {
-      return k === '' || -1 < replacer.indexOf(k) ? v : void 0;
+    // An array replacer only filters object keys, never array elements.
+    var properties = Array.isArray(replacer) ? [] : null;
+    if (properties) {
+      for (var _i = 0; _i < replacer.length; _i++) {
+        var key = replacer[_i];
+        if (_typeof(key) === primitive || typeof key === 'number') properties.push(Primitive(key));
+      }
+    }
+    // The root is always kept; nested empty-string keys are not special.
+    var root = {
+      '': value
+    };
+    var $ = properties ? function (k, v) {
+      return this === root || Array.isArray(this) || -1 < properties.indexOf(k) ? v : void 0;
     } : replacer || noop;
     var known = new Map();
     var input = [];
     var output = [];
-    var i = +set(known, input, $.call({
-      '': value
-    }, '', value));
+    var i = +set(known, input, $.call(root, '', value));
     var firstRun = !i;
     while (i < input.length) {
       firstRun = true;

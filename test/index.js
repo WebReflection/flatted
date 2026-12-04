@@ -100,6 +100,69 @@ console.assert(Flatted.parse(
   }
 ).sub.date instanceof Date, 'dates can be revived too');
 
+(function () {
+  var o = Flatted.parse(
+    Flatted.stringify({shape: {type: 'Point', pos: {x: 1, y: 2}}}),
+    function (key, value) {
+      return value && value.type === 'Point' ?
+        'Point(' + value.pos.x + ',' + value.pos.y + ')' :
+        value;
+    }
+  );
+  console.assert(o.shape === 'Point(1,2)', 'reviver sees nested values');
+
+  o = Flatted.parse(
+    Flatted.stringify({err: {message: 'boom', stack: 'Error: boom', response: {status: 500}}}),
+    function (key, value) {
+      if (value && value.message && value.stack) {
+        var error = new Error(value.message);
+        Object.keys(value).forEach(function (key) {
+          error[key] = value[key];
+        });
+        return error;
+      }
+      return value;
+    }
+  );
+  console.assert(
+    o.err instanceof Error && o.err.response.status === 500,
+    'reviver can replace a container after its values are revived'
+  );
+}());
+
+(function () {
+  console.assert(Flatted.parse('[{"a":"1"},null]').a === null, 'null references are safe');
+  console.assert(Flatted.parse('[{"a":"9999"}]').a === undefined, 'out-of-range references are safe');
+  ['{}', '123', 'true', '"hello"', 'null'].forEach(function (nonArray) {
+    var threw = false;
+    try {
+      Flatted.parse(nonArray);
+    } catch (e) {
+      threw = e instanceof TypeError;
+    }
+    console.assert(threw, 'non-array JSON throws TypeError: ' + nonArray);
+  });
+}());
+
+(function () {
+  var nested = {a: {b: {c: 'deep'}}, list: ['one', ['two']]};
+  var restored = Flatted.parse(Flatted.stringify(nested));
+  console.assert(
+    restored.a.b.c === 'deep' &&
+    restored.list[0] === 'one' &&
+    restored.list[1][0] === 'two',
+    'nested string references are restored'
+  );
+}());
+
+(function () {
+  var depth = 20000;
+  var deep = '[' + '['.repeat(depth) + '1' + ']'.repeat(depth) + ']';
+  var parsed = Flatted.parse(deep);
+  for (var i = 0; i < depth; i++) parsed = parsed[0];
+  console.assert(parsed === 1, 'deeply nested literals are safe');
+}());
+
 
 // borrowed from CircularJSON
 
@@ -388,6 +451,22 @@ if (typeof Symbol !== 'undefined') {
     Flatted.stringify(o, ['b']) === '[{"b":"1"},{"b":2}]',
     'whitelisted ["b"]: '+ json
   );
+}());
+
+(function () {
+  [
+    [['a', 'b', 'c'], ['0']],
+    [['a', 'b', 'c'], [1]],
+    [{a: [{x: 1, y: 2}], b: 2}, ['a', 'x']],
+    [{'': 1, a: 2}, ['a']],
+    [{'': 1}, ['']],
+    [{a: 1, 0: 2}, [0]],
+    [{a: 1, 0: 2}, ['0']]
+  ].forEach(function (args) {
+    var expected = JSON.stringify(args[0], args[1]);
+    var actual = JSON.stringify(Flatted.parse(Flatted.stringify(args[0], args[1])));
+    console.assert(actual === expected, 'array replacer matches JSON.stringify: ' + expected);
+  });
 }());
 
 (function () {

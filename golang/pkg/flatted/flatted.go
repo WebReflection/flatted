@@ -2,6 +2,7 @@ package flatted
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"sort"
 	"strconv"
@@ -13,7 +14,7 @@ import (
 type flattedIndex string
 
 // Stringify converts a Go value into a specialized flatted JSON string.
-func Stringify(value any, replacer any, space any) (string, error) {
+func Stringify(value, replacer, space any) (string, error) {
 	knownKeys := []any{}
 	knownValues := []string{}
 	input := []any{}
@@ -32,7 +33,7 @@ func Stringify(value any, replacer any, space any) (string, error) {
 		}
 		rv := reflect.ValueOf(v)
 		kind := rv.Kind()
-		if kind == reflect.String || kind == reflect.Slice || kind == reflect.Map || kind == reflect.Ptr {
+		if kind == reflect.String || kind == reflect.Slice || kind == reflect.Map || kind == reflect.Pointer {
 			for i, k := range knownKeys {
 				if kind == reflect.String {
 					if k == v {
@@ -59,7 +60,7 @@ func Stringify(value any, replacer any, space any) (string, error) {
 			return v
 		}
 		// Dereference pointers to process the underlying Slice, Map, or Array
-		for rv.Kind() == reflect.Ptr && !rv.IsNil() {
+		for rv.Kind() == reflect.Pointer && !rv.IsNil() {
 			rv = rv.Elem()
 		}
 		switch rv.Kind() {
@@ -123,10 +124,11 @@ func Stringify(value any, replacer any, space any) (string, error) {
 	var b []byte
 	var err error
 	indent := ""
-	if s, ok := space.(string); ok {
-		indent = s
-	} else if i, ok := space.(int); ok {
-		indent = strings.Repeat(" ", i)
+	switch v := space.(type) {
+	case string:
+		indent = v
+	case int:
+		indent = strings.Repeat(" ", v)
 	}
 
 	if indent != "" {
@@ -191,11 +193,13 @@ func Parse(text string, reviver func(key string, value any) any) (any, error) {
 	if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) {
 		set := make(map[uintptr]bool)
 		set[rv.Pointer()] = true
-		res := loop(value, input, set)
-		if reviver != nil {
-			return revive("", res, reviver), nil
+		if err := loop(value, input, set); err != nil {
+			return nil, err
 		}
-		return res, nil
+		if reviver != nil {
+			return revive("", value, reviver), nil
+		}
+		return value, nil
 	}
 
 	if reviver != nil {
@@ -205,55 +209,85 @@ func Parse(text string, reviver func(key string, value any) any) (any, error) {
 }
 
 func revive(key string, value any, reviver func(k string, v any) any) any {
-	if arr, ok := value.([]any); ok {
-		for i, v := range arr {
-			arr[i] = revive(strconv.Itoa(i), v, reviver)
-		}
-	} else if m, ok := value.(map[string]any); ok {
-		keys := make([]string, 0, len(m))
-		for k := range m {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			m[k] = revive(k, m[k], reviver)
+	return reviveValue(key, value, reviver, make(map[uintptr]bool))
+}
+
+// reviveValue walks each container once so cycles and shared references
+// terminate; repeated references still reach the reviver itself.
+func reviveValue(key string, value any, reviver func(k string, v any) any, seen map[uintptr]bool) any {
+	rv := reflect.ValueOf(value)
+	if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) {
+		ptr := rv.Pointer()
+		if !seen[ptr] {
+			seen[ptr] = true
+			switch v := value.(type) {
+			case []any:
+				for i, el := range v {
+					v[i] = reviveValue(strconv.Itoa(i), el, reviver, seen)
+				}
+			case map[string]any:
+				keys := make([]string, 0, len(v))
+				for k := range v {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				for _, k := range keys {
+					v[k] = reviveValue(k, v[k], reviver, seen)
+				}
+			}
 		}
 	}
 	return reviver(key, value)
 }
 
-func loop(value any, input []any, set map[uintptr]bool) any {
+func loop(value any, input []any, set map[uintptr]bool) error {
 	if arr, ok := value.([]any); ok {
 		for i, v := range arr {
 			if fi, ok := v.(flattedIndex); ok {
-				idx, _ := strconv.Atoi(string(fi))
-				arr[i] = ref(input[idx], input, set)
+				resolved, err := resolve(fi, input, set)
+				if err != nil {
+					return err
+				}
+				arr[i] = resolved
 			}
 		}
-		return arr
+		return nil
 	}
 	if m, ok := value.(map[string]any); ok {
 		for k, v := range m {
 			if fi, ok := v.(flattedIndex); ok {
-				idx, _ := strconv.Atoi(string(fi))
-				m[k] = ref(input[idx], input, set)
+				resolved, err := resolve(fi, input, set)
+				if err != nil {
+					return err
+				}
+				m[k] = resolved
 			}
 		}
-		return m
+		return nil
 	}
-	return value
+	return nil
 }
 
-func ref(value any, input []any, set map[uintptr]bool) any {
+func resolve(fi flattedIndex, input []any, set map[uintptr]bool) (any, error) {
+	idx, err := strconv.Atoi(string(fi))
+	if err != nil || idx < 0 || idx >= len(input) {
+		return nil, fmt.Errorf("flatted: invalid index %q", string(fi))
+	}
+	return ref(input[idx], input, set)
+}
+
+func ref(value any, input []any, set map[uintptr]bool) (any, error) {
 	rv := reflect.ValueOf(value)
 	if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) {
 		ptr := rv.Pointer()
 		if !set[ptr] {
 			set[ptr] = true
-			return loop(value, input, set)
+			if err := loop(value, input, set); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return value
+	return value, nil
 }
 
 // ToJSON converts a generic value into a JSON serializable object without losing recursion.
