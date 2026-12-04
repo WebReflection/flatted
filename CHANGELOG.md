@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.6.0
+
+### Rust security fix
+
+- Fixed process-aborting stack overflows in the Rust port when handling valid, deeply nested reference graphs ([GHSA-543v-p5mr-fvjx](https://github.com/WebReflection/flatted/security/advisories/GHSA-543v-p5mr-fvjx), [#120](https://github.com/WebReflection/flatted/pull/120)).
+- Dropping a parsed `Value`, running `parse()` with a reviver, and converting through `Value::to_serde_json()` (also used by the CLI) now use explicit stacks instead of recursion.
+- `Value::to_serde_json()` is now bounded by `MAX_JSON_DEPTH` (512); deeper nesting becomes `null`, keeping the returned `serde_json::Value` safe to drop and serialize.
+- Added regressions for dropping deep array and object chains (50,000 levels), reviving a 50,000-level chain, and bounded `to_serde_json()` output.
+
+`Value` now implements `Drop`, so match patterns that previously moved fields out by value need to use `ref`/borrowing. There are no changes to the JavaScript runtime or the published JavaScript entry points.
+
 ## 3.5.1
 
 ### Packaging cleanup
