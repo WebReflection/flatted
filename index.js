@@ -21,7 +21,7 @@ self.Flatted = (function (exports) {
   var Primitive = String; // it could be Number
   var primitive = 'string'; // it could be 'number'
 
-  var ignore = {};
+  var none = [];
   var object = 'object';
   var noop = function noop(_, value) {
     return value;
@@ -38,26 +38,67 @@ self.Flatted = (function (exports) {
     }
     return value;
   };
-  var resolver = function resolver(input, lazy, parsed, $) {
-    return function (output) {
-      for (var ke = keys(output), length = ke.length, y = 0; y < length; y++) {
-        var k = ke[y];
-        var value = output[k];
-        if (value instanceof Primitive) {
-          var tmp = input[+value];
-          if (_typeof(tmp) === object && tmp && !parsed.has(tmp)) {
-            parsed.add(tmp);
-            output[k] = ignore;
-            lazy.push({
-              o: output,
-              k: k,
-              r: tmp
-            });
-          } else output[k] = $.call(output, k, tmp);
-        } else if (output[k] !== ignore) output[k] = $.call(output, k, value);
+
+  // Replace indexes with their values. When there is a reviver, `slots` keeps,
+  // per container, the properties that hold other containers.
+  var resolve = function resolve(input, slots) {
+    for (var i = 0; i < input.length; i++) {
+      var o = input[i];
+      if (_typeof(o) === object && o) {
+        var own = none;
+        for (var ke = keys(o), length = ke.length, y = 0; y < length; y++) {
+          var k = ke[y];
+          var value = o[k];
+          if (value instanceof Primitive) {
+            var r = o[k] = input[+value];
+            if (slots && _typeof(r) === object && r) {
+              if (own === none) own = [];
+              own.push({
+                o: o,
+                k: k,
+                r: r
+              });
+            }
+          }
+        }
+        if (slots) slots.set(o, own);
       }
-      return output;
+    }
+  };
+  var revive = function revive(value, slots, $) {
+    slots.forEach(function (_, o) {
+      for (var ke = keys(o), length = ke.length, y = 0; y < length; y++) {
+        var k = ke[y];
+        var _value = o[k];
+        if (_typeof(_value) !== object || !slots.has(_value)) o[k] = $.call(o, k, _value);
+      }
+    });
+
+    // A container is passed to the reviver after the containers it owns.
+    // Each is entered once, without recursion, so that cycles terminate.
+    var root = {
+      '': value
     };
+    var stack = [{
+      o: root,
+      k: '',
+      r: value
+    }];
+    while (stack.length) {
+      var _stack = stack[stack.length - 1],
+        o = _stack.o,
+        k = _stack.k,
+        r = _stack.r;
+      var own = slots.get(r);
+      if (own) {
+        slots["delete"](r);
+        for (var i = 0; i < own.length; i++) stack.push(own[i]);
+      } else {
+        stack.pop();
+        o[k] = $.call(o, k, r);
+      }
+    }
+    return root[''];
   };
   var set = function set(known, input, value) {
     var index = Primitive(input.push(value) - 1);
@@ -73,32 +114,9 @@ self.Flatted = (function (exports) {
    */
   var parse = function parse(text, reviver) {
     var input = $parse(text).map(box);
-    var $ = reviver || noop;
-    var value = input[0];
-    if (_typeof(value) === object && value) {
-      var lazy = [];
-      var revive = resolver(input, lazy, new Set(), $);
-      value = revive(value);
-
-      // Revive all containers first so that each reviver receives nested
-      // values that are already revived.
-      var i = 0;
-      while (i < lazy.length) revive(lazy[i++].r);
-
-      // A container is always queued before the containers it owns, so a
-      // reverse walk fills nested references in before their parent is
-      // passed to the reviver, without recursion.
-      while (i--) {
-        var _lazy$i = lazy[i],
-          o = _lazy$i.o,
-          k = _lazy$i.k,
-          r = _lazy$i.r;
-        o[k] = $.call(o, k, r);
-      }
-    }
-    return $.call({
-      '': value
-    }, '', value);
+    var slots = reviver && new Map();
+    resolve(input, slots);
+    return reviver ? revive(input[0], slots, reviver) : input[0];
   };
 
   /**
