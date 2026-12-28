@@ -131,6 +131,89 @@ console.assert(Flatted.parse(
 }());
 
 (function () {
+  var user = {name: 'Ada', address: {city: 'London'}};
+  var text = Flatted.stringify({author: user, editor: user});
+  var expected = '{"name":"Ada","address":{"city":"London"}}';
+
+  var o = Flatted.parse(text, function (key, value) {
+    return key === 'author' || key === 'editor' ? JSON.stringify(value) : value;
+  });
+  console.assert(o.author === expected, 'reviver sees the first shared reference resolved');
+  console.assert(o.editor === expected, 'reviver sees the other shared references resolved');
+
+  // same instance per shared reference, as suggested in #16
+  var known = new WeakMap;
+  o = Flatted.parse(text, function (key, value) {
+    if (!value || typeof value !== 'object') return value;
+    if (!known.has(value)) known.set(value, Object.assign({}, value));
+    return known.get(value);
+  });
+  console.assert(o.author === o.editor, 'reviver can keep shared references');
+  console.assert(JSON.stringify(o.author) === expected, 'copied shared references are resolved');
+
+  o = Flatted.parse(
+    Flatted.stringify({value: '2026-01-02', meta: {ok: true}, type: 'Date'}),
+    function (key, value) {
+      return key === 'value' ? [value, this.type, this.meta.ok].join() : value;
+    }
+  );
+  console.assert(o.value === '2026-01-02,Date,true', 'reviver can read other keys through this');
+
+  text = Flatted.stringify({a: {n: null}, b: 'x', c: [1, null, user], d: user});
+  var calls = 0;
+  o = Flatted.parse(text, function (key, value) {
+    calls++;
+    return value;
+  });
+  console.assert(Flatted.stringify(o) === text, 'an identity reviver changes nothing');
+  // root, a, a.n, b, c, c.0, c.1, c.2, d plus name, address, city
+  console.assert(calls === 12, 'reviver is called once per reference');
+
+  var outer = {inner: {ok: true}};
+  o = Flatted.parse(Flatted.stringify({a: outer, b: outer}), function (key, value) {
+    if (key === 'inner') return 'revived';
+    return key === 'a' || key === 'b' ? value.inner : value;
+  });
+  console.assert(o.a === 'revived' && o.b === 'revived', 'shared references are revived after their values');
+
+  // rename keys in place, reached through a circular reference first
+  o = {child_list: [{}], first_name: 'Ada'};
+  o.child_list[0].parent = o;
+  o = Flatted.parse(Flatted.stringify(o), function (key, value) {
+    if (value && value.child_list) {
+      value.children = value.child_list;
+      delete value.child_list;
+    }
+    if (value && value.first_name) {
+      value.firstName = value.first_name;
+      delete value.first_name;
+    }
+    return value;
+  });
+  console.assert(
+    Object.keys(o).sort().join() === 'children,firstName' &&
+    o.firstName === 'Ada' && o.children[0].parent === o,
+    'reviver can rename keys of circular references'
+  );
+
+  o = Flatted.parse(
+    Flatted.stringify({type: 'money', amount: 5}),
+    function (key, value) {
+      if (key === 'type') this.amount = Object.freeze({cents: 500});
+      return value;
+    }
+  );
+  console.assert(o.amount.cents === 500, 'values added by the reviver are not walked');
+
+  o = {n: 1};
+  o.self = o;
+  o = Flatted.parse(Flatted.stringify(o), function (key, value) {
+    return key === 'n' ? value * 2 : value;
+  });
+  console.assert(o.n === 2, 'reviver runs once per value of a circular root');
+}());
+
+(function () {
   console.assert(Flatted.parse('[{"a":"1"},null]').a === null, 'null references are safe');
   console.assert(Flatted.parse('[{"a":"9999"}]').a === undefined, 'out-of-range references are safe');
   ['{}', '123', 'true', '"hello"', 'null'].forEach(function (nonArray) {

@@ -9,7 +9,7 @@ const {keys} = Object;
 const Primitive = String;   // it could be Number
 const primitive = 'string'; // it could be 'number'
 
-const ignore = {};
+const none = [];
 const object = 'object';
 
 const noop = (_, value) => value;
@@ -27,24 +27,57 @@ const box = value => {
   return value;
 };
 
-const resolver = (input, lazy, parsed, $) => output => {
-  for (let ke = keys(output), {length} = ke, y = 0; y < length; y++) {
-    const k = ke[y];
-    const value = output[k];
-    if (value instanceof Primitive) {
-      const tmp = input[+value];
-      if (typeof tmp === object && tmp && !parsed.has(tmp)) {
-        parsed.add(tmp);
-        output[k] = ignore;
-        lazy.push({ o: output, k, r: tmp });
+// Replace indexes with their values. When there is a reviver, `slots` keeps,
+// per container, the properties that hold other containers.
+const resolve = (input, slots) => {
+  for (let i = 0; i < input.length; i++) {
+    const o = input[i];
+    if (typeof o === object && o) {
+      let own = none;
+      for (let ke = keys(o), {length} = ke, y = 0; y < length; y++) {
+        const k = ke[y];
+        const value = o[k];
+        if (value instanceof Primitive) {
+          const r = o[k] = input[+value];
+          if (slots && typeof r === object && r) {
+            if (own === none) own = [];
+            own.push({o, k, r});
+          }
+        }
       }
-      else
-        output[k] = $.call(output, k, tmp);
+      if (slots) slots.set(o, own);
     }
-    else if (output[k] !== ignore)
-      output[k] = $.call(output, k, value);
   }
-  return output;
+};
+
+const revive = (value, slots, $) => {
+  slots.forEach((_, o) => {
+    for (let ke = keys(o), {length} = ke, y = 0; y < length; y++) {
+      const k = ke[y];
+      const value = o[k];
+      if (typeof value !== object || !slots.has(value))
+        o[k] = $.call(o, k, value);
+    }
+  });
+
+  // A container is passed to the reviver after the containers it owns.
+  // Each is entered once, without recursion, so that cycles terminate.
+  const root = {'': value};
+  const stack = [{o: root, k: '', r: value}];
+  while (stack.length) {
+    const {o, k, r} = stack[stack.length - 1];
+    const own = slots.get(r);
+    if (own) {
+      slots.delete(r);
+      for (let i = 0; i < own.length; i++)
+        stack.push(own[i]);
+    }
+    else {
+      stack.pop();
+      o[k] = $.call(o, k, r);
+    }
+  }
+  return root[''];
 };
 
 const set = (known, input, value) => {
@@ -61,31 +94,9 @@ const set = (known, input, value) => {
  */
 const parse = (text, reviver) => {
   const input = $parse(text).map(box);
-  const $ = reviver || noop;
-
-  let value = input[0];
-
-  if (typeof value === object && value) {
-    const lazy = [];
-    const revive = resolver(input, lazy, new Set, $);
-    value = revive(value);
-
-    // Revive all containers first so that each reviver receives nested
-    // values that are already revived.
-    let i = 0;
-    while (i < lazy.length)
-      revive(lazy[i++].r);
-
-    // A container is always queued before the containers it owns, so a
-    // reverse walk fills nested references in before their parent is
-    // passed to the reviver, without recursion.
-    while (i--) {
-      const {o, k, r} = lazy[i];
-      o[k] = $.call(o, k, r);
-    }
-  }
-
-  return $.call({'': value}, '', value);
+  const slots = reviver && new Map;
+  resolve(input, slots);
+  return reviver ? revive(input[0], slots, reviver) : input[0];
 };
 exports.parse = parse;
 
