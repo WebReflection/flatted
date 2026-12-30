@@ -72,7 +72,7 @@
   },
   "overrides": {
     "glob": "^15.0.0",
-    "minimatch": "^11.0.10"
+    "minimatch": "^11.0.31"
   },
   "module": "./esm/index.js",
   "type": "module",
